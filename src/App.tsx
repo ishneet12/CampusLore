@@ -30,18 +30,75 @@ import {
 } from './data/mockLore';
 
 import { getUserSessionId } from './utils/session';
+import {
+  answerCampusQueryWithAI,
+  generateHandoverWithAI,
+  extractInsightsWithAI,
+} from './services/aiService';
+
+// Base API URL for when frontend is deployed on Vercel and backend is on another service
+const API_BASE_URL = (((import.meta as any).env?.VITE_API_BASE_URL as string) || '').replace(/\/$/, '');
 
 export function App() {
   const [activeTab, setActiveTab] = useState<string>('home');
   const [targetQuery, setTargetQuery] = useState<string>('');
   const [isOfficialModalOpen, setIsOfficialModalOpen] = useState<boolean>(false);
 
-  // Core Data States
-  const [experiences, setExperiences] = useState<StudentExperience[]>(INITIAL_EXPERIENCES);
-  const [consensusPatterns, setConsensusPatterns] = useState<ConsensusPattern[]>(MOCK_CONSENSUS_PATTERNS);
-  const [conflictAlerts, setConflictAlerts] = useState<ConflictAlert[]>(MOCK_CONFLICT_ALERTS);
-  const [officialNotices, setOfficialNotices] = useState<OfficialNotice[]>(MOCK_OFFICIAL_NOTICES);
-  const [wishItems, setWishItems] = useState<WishTheyKnewItem[]>(MOCK_WISH_THEY_KNEW);
+  // Core Data States with SWR Local Caching for 0ms initial render
+  const [experiences, setExperiences] = useState<StudentExperience[]>(() => {
+    try {
+      const cached = localStorage.getItem('campuslore_cached_experiences');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_EXPERIENCES;
+  });
+
+  const [consensusPatterns, setConsensusPatterns] = useState<ConsensusPattern[]>(() => {
+    try {
+      const cached = localStorage.getItem('campuslore_cached_consensus');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_CONSENSUS_PATTERNS;
+  });
+
+  const [conflictAlerts, setConflictAlerts] = useState<ConflictAlert[]>(() => {
+    try {
+      const cached = localStorage.getItem('campuslore_cached_conflicts');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_CONFLICT_ALERTS;
+  });
+
+  const [officialNotices, setOfficialNotices] = useState<OfficialNotice[]>(() => {
+    try {
+      const cached = localStorage.getItem('campuslore_cached_notices');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_OFFICIAL_NOTICES;
+  });
+
+  const [wishItems, setWishItems] = useState<WishTheyKnewItem[]>(() => {
+    try {
+      const cached = localStorage.getItem('campuslore_cached_wish');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_WISH_THEY_KNEW;
+  });
 
   // User Local Storage Persistence (Saved Items)
   const [savedExperienceIds, setSavedExperienceIds] = useState<string[]>(() => {
@@ -67,24 +124,33 @@ export function App() {
     async function loadData() {
       try {
         const [expRes, consensusRes, noticesRes, wishRes] = await Promise.allSettled([
-          fetch('/api/experiences').then(r => r.json()),
-          fetch('/api/consensus').then(r => r.json()),
-          fetch('/api/official-notices').then(r => r.json()),
-          fetch('/api/wish-they-knew').then(r => r.json()),
+          fetch(`${API_BASE_URL}/api/experiences`).then(r => r.ok ? r.json() : Promise.reject(r.status)),
+          fetch(`${API_BASE_URL}/api/consensus`).then(r => r.ok ? r.json() : Promise.reject(r.status)),
+          fetch(`${API_BASE_URL}/api/official-notices`).then(r => r.ok ? r.json() : Promise.reject(r.status)),
+          fetch(`${API_BASE_URL}/api/wish-they-knew`).then(r => r.ok ? r.json() : Promise.reject(r.status)),
         ]);
 
         if (expRes.status === 'fulfilled' && Array.isArray(expRes.value)) {
           setExperiences(expRes.value);
+          try { localStorage.setItem('campuslore_cached_experiences', JSON.stringify(expRes.value)); } catch {}
         }
         if (consensusRes.status === 'fulfilled' && consensusRes.value) {
-          if (consensusRes.value.patterns) setConsensusPatterns(consensusRes.value.patterns);
-          if (consensusRes.value.conflicts) setConflictAlerts(consensusRes.value.conflicts);
+          if (consensusRes.value.patterns) {
+            setConsensusPatterns(consensusRes.value.patterns);
+            try { localStorage.setItem('campuslore_cached_consensus', JSON.stringify(consensusRes.value.patterns)); } catch {}
+          }
+          if (consensusRes.value.conflicts) {
+            setConflictAlerts(consensusRes.value.conflicts);
+            try { localStorage.setItem('campuslore_cached_conflicts', JSON.stringify(consensusRes.value.conflicts)); } catch {}
+          }
         }
         if (noticesRes.status === 'fulfilled' && Array.isArray(noticesRes.value)) {
           setOfficialNotices(noticesRes.value);
+          try { localStorage.setItem('campuslore_cached_notices', JSON.stringify(noticesRes.value)); } catch {}
         }
         if (wishRes.status === 'fulfilled' && Array.isArray(wishRes.value)) {
           setWishItems(wishRes.value);
+          try { localStorage.setItem('campuslore_cached_wish', JSON.stringify(wishRes.value)); } catch {}
         }
       } catch (e) {
         console.warn('Backend fetch fallback to seed data', e);
@@ -135,13 +201,13 @@ export function App() {
     }));
 
     try {
-      await fetch(`/api/experiences/${id}/vote`, {
+      await fetch(`${API_BASE_URL}/api/experiences/${id}/vote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, action }),
       });
     } catch (err) {
-      console.error('Vote failed:', err);
+      console.error('Vote sync failed:', err);
     }
   };
 
@@ -166,30 +232,39 @@ export function App() {
     setSavedHandovers(prev => prev.filter(h => h.id !== id));
   };
 
-  // Ask AI endpoint client
+  // Ask AI endpoint client with instant grounded local fallback
   const handleAskAI = async (query: string): Promise<AIChatResponse> => {
-    const res = await fetch('/api/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
-    });
-    if (!res.ok) {
-      throw new Error('Failed to ask AI');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch (e) {
+      console.warn('Backend API /api/ask unavailable, using grounded synthesis engine:', e);
     }
-    return res.json();
+    // Instant, reliable grounded synthesis from live experiences dataset
+    return answerCampusQueryWithAI(query, experiences);
   };
 
-  // Live extract endpoint client
+  // Live extract endpoint client with grounded fallback
   const handleLiveExtract = async (content: string, subject: string, category: string, situation?: string): Promise<ExtractedInsight> => {
-    const res = await fetch('/api/extract', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, subject, category, situation }),
-    });
-    if (!res.ok) {
-      throw new Error('Failed live extraction');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/extract`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, subject, category, situation }),
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch (e) {
+      console.warn('Backend API /api/extract unavailable, using local extractor:', e);
     }
-    return res.json();
+    return extractInsightsWithAI(content, subject, category, situation);
   };
 
   // Submit new experience (with stable contributorSessionId)
@@ -200,30 +275,71 @@ export function App() {
       contributorSessionId: sessionId,
     };
 
-    const res = await fetch('/api/experiences', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      throw new Error('Failed to submit experience');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/experiences`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        setExperiences(prev => [created, ...prev]);
+        return created;
+      }
+    } catch (e) {
+      console.warn('Backend experience submission fallback to local state', e);
     }
-    const created = await res.json();
-    setExperiences(prev => [created, ...prev]);
-    return created;
+
+    // Local client fallback if backend is offline
+    const localNew: StudentExperience = {
+      id: `exp-${Date.now()}`,
+      subject: payload.subject || 'General',
+      category: (payload.category as any) || 'Academics',
+      situation: payload.situation || '',
+      content: payload.content || '',
+      advice: payload.advice || '',
+      wishKnewEarlier: payload.wishKnewEarlier,
+      authorCourse: payload.authorCourse || 'MCA',
+      authorYear: payload.authorYear || 1,
+      authorSemester: payload.authorSemester || 1,
+      authorName: payload.authorName,
+      isAnonymous: payload.isAnonymous ?? true,
+      contributorSessionId: sessionId,
+      upvotes: 0,
+      helpfulCount: 0,
+      qualityScore: 100,
+      dateSubmitted: new Date().toISOString().split('T')[0],
+      extractedInsights: payload.extractedInsights || {
+        subject: payload.subject || 'General',
+        difficulty: 'Medium',
+        commonChallenge: 'Managing semester timeline',
+        recommendedPrep: 'Review past syllabus and notes',
+        commonMistake: 'Starting preparation late',
+        keyAdvice: payload.advice || 'Follow course syllabus systematically',
+        usefulResources: ['Course syllabus', 'Senior notes'],
+        experienceType: payload.category || 'General',
+        tags: [payload.subject || 'General', payload.category || 'Academics'],
+      },
+    };
+    setExperiences(prev => [localNew, ...prev]);
+    return localNew;
   };
 
-  // Generate handover client
+  // Generate handover client with grounded fallback
   const handleGenerateHandover = async (req: HandoverRequest): Promise<HandoverReport> => {
-    const res = await fetch('/api/handover', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) {
-      throw new Error('Failed to generate handover');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/handover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch (e) {
+      console.warn('Backend API /api/handover unavailable, using local handover generator:', e);
     }
-    return res.json();
+    return generateHandoverWithAI(req, experiences);
   };
 
   const sessionId = getUserSessionId();
