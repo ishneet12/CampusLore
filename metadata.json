@@ -1,0 +1,6 @@
+{
+  "name": "CampusLore",
+  "description": "AI-powered institutional memory system that preserves, aggregates, and personalizes hard-won student campus experiences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
